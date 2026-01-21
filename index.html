@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="theme-color" content="#1a1a2e">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>🚜 Poclain Tracker</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🚜</text></svg>">
+  <style>
+    *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+    html,body,#root{height:100%}
+    body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:linear-gradient(135deg,#1a1a2e 0%,#16213e 100%);color:#fff;overflow-x:hidden}
+    input,button{font-family:inherit}input:focus,button:focus{outline:none}
+    button{cursor:pointer;border:none}button:active{transform:scale(0.96);opacity:0.9}
+    input[type="number"]::-webkit-inner-spin-button{-webkit-appearance:none}
+    ::-webkit-scrollbar{width:4px}::-webkit-scrollbar-thumb{background:#ff6b35;border-radius:4px}
+    @keyframes spin{to{transform:rotate(360deg)}}.spin{animation:spin 1s linear infinite;display:inline-block}
+    @keyframes fadeIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}.fade-in{animation:fadeIn 0.3s ease}
+    @keyframes pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.05)}}.pulse{animation:pulse 2s infinite}
+    .disabled-btn{opacity:0.4;pointer-events:none}
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script>
+const{useState,useMemo,createElement:h}=React;
+const db={get:k=>{try{return JSON.parse(localStorage.getItem('pcl_'+k))}catch{return null}},set:(k,v)=>{try{localStorage.setItem('pcl_'+k,JSON.stringify(v))}catch{}}};
+
+const App=()=>{
+  const[user,setUser]=useState(null);
+  const[view,setView]=useState('login');
+  const[loginType,setLoginType]=useState('');
+  const[adminTab,setAdminTab]=useState('dashboard');
+  const[step,setStep]=useState(1);
+  const[toast,setToast]=useState('');
+  const[syncing,setSyncing]=useState(false);
+  const[lastSync,setLastSync]=useState(null);
+
+  const[config,setConfig]=useState(db.get('config')||{siteName:'My Site',scriptUrl:''});
+  const[operators,setOperators]=useState(db.get('operators')||[]);
+  const[machines,setMachines]=useState(db.get('machines')||[]);
+  const[entries,setEntries]=useState(db.get('entries')||[]);
+  const[pending,setPending]=useState(db.get('pending')||[]);
+
+  const[loginForm,setLoginForm]=useState({phone:'',password:''});
+  const[loginErr,setLoginErr]=useState('');
+  const[selShift,setSelShift]=useState('');
+  const[selMachine,setSelMachine]=useState('');
+  const[selDate,setSelDate]=useState(new Date().toISOString().split('T')[0]);
+  const[openReading,setOpenReading]=useState('');
+  const[selPending,setSelPending]=useState('');
+  const[closeReading,setCloseReading]=useState('');
+  const[trips,setTrips]=useState('');
+  const[ramp,setRamp]=useState('');
+  const[client,setClient]=useState('');
+  const[other,setOther]=useState('');
+  const[otherDesc,setOtherDesc]=useState('');
+  const[newOp,setNewOp]=useState({name:'',phone:'',pass:''});
+  const[newMach,setNewMach]=useState({num:'',model:''});
+  const[siteName,setSiteName]=useState(config.siteName);
+  const[scriptUrl,setScriptUrl]=useState(config.scriptUrl||'');
+
+  const showToast=msg=>{setToast(msg);setTimeout(()=>setToast(''),2500)};
+  const save=(k,v,setter)=>{setter(v);db.set(k,v)};
+
+  // Check what's allowed based on pending entries
+  const dayPending = useMemo(()=>pending.filter(p=>p.shift==='day'),[pending]);
+  const nightPending = useMemo(()=>pending.filter(p=>p.shift==='night'),[pending]);
+  
+  // Shift availability logic:
+  // - Day Opening: allowed only if NO day pending
+  // - Day Closing: allowed only if day pending exists
+  // - Night Opening: allowed only if NO night pending AND NO day pending (day must be closed first)
+  // - Night Closing: allowed only if night pending exists
+  const canDayOpen = dayPending.length === 0 && nightPending.length === 0;
+  const canDayClose = dayPending.length > 0;
+  const canNightOpen = nightPending.length === 0 && dayPending.length === 0;
+  const canNightClose = nightPending.length > 0;
+
+  const syncToSheet=async(action,data)=>{
+    if(!config.scriptUrl)return;setSyncing(true);
+    try{await fetch(config.scriptUrl,{method:'POST',mode:'no-cors',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,data})});setLastSync(new Date().toLocaleTimeString())}catch(e){}
+    setSyncing(false);
+  };
+
+  const syncAll=async()=>{
+    if(!config.scriptUrl)return showToast('❌ पहले Script URL डालें');setSyncing(true);
+    try{await fetch(config.scriptUrl,{method:'POST',mode:'no-cors',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'syncAll',data:{entries,pending,operators,machines,config:{siteName:config.siteName}}})});setLastSync(new Date().toLocaleTimeString());showToast('✅ Sync हो गया!')}catch(e){showToast('❌ Sync failed')}
+    setSyncing(false);
+  };
+
+  const addEntryToSheet=async entry=>{
+    if(!config.scriptUrl)return;setSyncing(true);
+    try{await fetch(config.scriptUrl,{method:'POST',mode:'no-cors',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'addEntry',entry})});setLastSync(new Date().toLocaleTimeString())}catch(e){}
+    setSyncing(false);
+  };
+
+  const resetForm=()=>{setStep(1);setSelShift('');setSelMachine('');setSelDate(new Date().toISOString().split('T')[0]);setOpenReading('');setSelPending('');setCloseReading('');setTrips('');setRamp('');setClient('');setOther('');setOtherDesc('')};
+
+  const adminLogin=e=>{e.preventDefault();if(loginForm.phone==='admin'&&loginForm.password==='md'){setUser({id:0,name:'Admin',role:'admin'});setView('admin');setLoginErr('');setLoginForm({phone:'',password:''})}else setLoginErr('❌ गलत Username/Password')};
+  const opLogin=e=>{e.preventDefault();const u=operators.find(o=>o.phone===loginForm.phone&&o.pass===loginForm.password);if(u){setUser(u);setView('operator');setLoginErr('');setLoginForm({phone:'',password:''})}else setLoginErr('❌ गलत Phone/Password')};
+  const logout=()=>{setUser(null);setView('login');setLoginType('');setLoginForm({phone:'',password:''});resetForm()};
+
+  const addOperator=e=>{e.preventDefault();if(!newOp.name||!newOp.phone||!newOp.pass)return showToast('❌ सब भरें');if(operators.find(o=>o.phone===newOp.phone))return showToast('❌ Phone पहले से है');const n=[...operators,{id:Date.now(),...newOp}];save('operators',n,setOperators);syncToSheet('saveOperators',n);setNewOp({name:'',phone:'',pass:''});showToast('✅ Operator जोड़ा गया!')};
+  const delOperator=id=>{if(confirm('Delete करें?')){const n=operators.filter(o=>o.id!==id);save('operators',n,setOperators);syncToSheet('saveOperators',n)}};
+  const addMachine=e=>{e.preventDefault();if(!newMach.num)return showToast('❌ Number डालें');if(machines.find(m=>m.num===newMach.num))return showToast('❌ Machine पहले से है');const n=[...machines,{id:Date.now(),...newMach}];save('machines',n,setMachines);syncToSheet('saveMachines',n);setNewMach({num:'',model:''});showToast('✅ Machine जोड़ा गया!')};
+  const delMachine=id=>{if(confirm('Delete करें?')){const n=machines.filter(m=>m.id!==id);save('machines',n,setMachines);syncToSheet('saveMachines',n)}};
+  const updateSite=e=>{e.preventDefault();if(siteName.trim()){const n={...config,siteName:siteName.trim()};save('config',n,setConfig);syncToSheet('saveConfig',{siteName:siteName.trim()});showToast('✅ Site Name बदल गया!')}};
+  const saveScript=e=>{e.preventDefault();const n={...config,scriptUrl:scriptUrl.trim()};save('config',n,setConfig);showToast('✅ Script URL सेव हो गया!')};
+
+  const calcMetrics=e=>{const t=parseFloat(e.closeReading)-parseFloat(e.openReading);const d=(parseFloat(e.ramp)||0)+(parseFloat(e.client)||0)+(parseFloat(e.other)||0);const l=t-d;const tr=parseInt(e.trips)||0;const a=tr>0?(l*60)/tr:0;return{total:t.toFixed(2),ded:d.toFixed(2),load:l.toFixed(2),avg:a.toFixed(2),ramp:(parseFloat(e.ramp)||0).toFixed(2),client:(parseFloat(e.client)||0).toFixed(2),other:(parseFloat(e.other)||0).toFixed(2)}};
+
+  const submitOpen=()=>{
+    if(!selMachine)return showToast('❌ Machine चुनें');
+    if(!openReading)return showToast('❌ Reading डालें');
+    const shift=selShift.includes('day')?'day':'night';
+    
+    // Check if this machine already has pending entry for same shift
+    const existingPending = pending.find(p=>p.machine===selMachine && p.shift===shift);
+    if(existingPending){
+      return showToast('❌ इस Machine की '+shift+' Entry पहले बंद करें!');
+    }
+    
+    const np={id:Date.now(),date:selDate,machine:selMachine,reading:openReading,shift,opId:user.id,opName:user.name,site:config.siteName,time:new Date().toISOString()};
+    const n=[...pending,np];save('pending',n,setPending);syncToSheet('savePending',n);
+    showToast('✅ Opening सेव हो गया!');resetForm();
+  };
+
+  const submitClose=()=>{
+    const p=pending.find(x=>x.id===parseInt(selPending));
+    if(!p)return showToast('❌ Entry चुनें');
+    if(!closeReading)return showToast('❌ Closing Reading डालें');
+    if(!trips)return showToast('❌ Trips डालें');
+    
+    // VALIDATION: Closing reading must be >= Opening reading
+    const openVal = parseFloat(p.reading);
+    const closeVal = parseFloat(closeReading);
+    if(closeVal < openVal){
+      return showToast('❌ Closing Reading ('+closeVal+') Opening ('+openVal+') से कम नहीं हो सकती!');
+    }
+    
+    const entry={id:Date.now(),date:p.date,shift:p.shift,machine:p.machine,opName:p.opName,site:p.site,openReading:p.reading,closeReading,trips,ramp:ramp||'0',client:client||'0',other:other||'0',otherDesc,openTime:p.time,closeTime:new Date().toISOString(),closeOpName:user.name};
+    entry.metrics=calcMetrics(entry);
+    const ne=[...entries,entry];const np=pending.filter(x=>x.id!==parseInt(selPending));
+    save('entries',ne,setEntries);save('pending',np,setPending);addEntryToSheet(entry);syncToSheet('savePending',np);
+    showToast('✅ Entry पूरी हो गई!');resetForm();
+  };
+
+  const delEntry=id=>{if(confirm('Delete करें?')){const n=entries.filter(e=>e.id!==id);save('entries',n,setEntries);syncToSheet('saveEntries',n)}};
+  const delPending=id=>{if(confirm('Delete करें?')){const n=pending.filter(p=>p.id!==id);save('pending',n,setPending);syncToSheet('savePending',n)}};
+
+  const currentPending=useMemo(()=>pending.find(p=>p.id===parseInt(selPending)),[pending,selPending]);
+  
+  // Validation for closing reading
+  const closeReadingValid = useMemo(()=>{
+    if(!currentPending || !closeReading) return true;
+    return parseFloat(closeReading) >= parseFloat(currentPending.reading);
+  },[currentPending, closeReading]);
+  
+  const preview=useMemo(()=>{
+    if(!currentPending||!closeReading||!trips||!closeReadingValid)return null;
+    const t=parseFloat(closeReading)-parseFloat(currentPending.reading);
+    const d=(parseFloat(ramp)||0)+(parseFloat(client)||0)+(parseFloat(other)||0);
+    const l=t-d;const tr=parseInt(trips)||1;
+    return{total:t.toFixed(2),load:l.toFixed(2),avg:((l*60)/tr).toFixed(2)};
+  },[currentPending,closeReading,trips,ramp,client,other,closeReadingValid]);
+
+  const stats=useMemo(()=>{if(!entries.length)return null;let tHrs=0,tTrips=0,tLoad=0,tDed=0,tRamp=0,tClient=0,tOther=0;const byMach={},byDate={};entries.forEach(e=>{const hrs=parseFloat(e.metrics?.total||0);const trips=parseInt(e.trips)||0;const load=parseFloat(e.metrics?.load||0);const ded=parseFloat(e.metrics?.ded||0);const rampH=parseFloat(e.metrics?.ramp||0);const clientH=parseFloat(e.metrics?.client||0);const otherH=parseFloat(e.metrics?.other||0);tHrs+=hrs;tTrips+=trips;tLoad+=load;tDed+=ded;tRamp+=rampH;tClient+=clientH;tOther+=otherH;if(!byMach[e.machine])byMach[e.machine]={hrs:0,trips:0,load:0,client:0};byMach[e.machine].hrs+=hrs;byMach[e.machine].trips+=trips;byMach[e.machine].load+=load;byMach[e.machine].client+=clientH;if(!byDate[e.date])byDate[e.date]={hrs:0,trips:0,load:0,ded:0,client:0,ramp:0,day:0,night:0};byDate[e.date].hrs+=hrs;byDate[e.date].trips+=trips;byDate[e.date].load+=load;byDate[e.date].ded+=ded;byDate[e.date].client+=clientH;byDate[e.date].ramp+=rampH;byDate[e.date][e.shift||'day']++});return{tHrs,tTrips,tLoad,tDed,tRamp,tClient,tOther,avg:tTrips>0?(tLoad*60)/tTrips:0,byMach,byDate,count:entries.length}},[entries]);
+
+  const inp={width:'100%',padding:'18px',border:'3px solid #333',borderRadius:'16px',background:'#1a1a2e',color:'#fff',fontSize:'20px',textAlign:'center'};
+  const bigBtn={width:'100%',padding:'20px',borderRadius:'16px',fontSize:'20px',fontWeight:'800',marginBottom:'12px'};
+  const card={background:'rgba(255,255,255,0.05)',borderRadius:'20px',padding:'24px',marginBottom:'20px'};
+
+  const Toast=()=>toast?h('div',{style:{position:'fixed',bottom:'30px',left:'50%',transform:'translateX(-50%)',background:toast.includes('✅')?'#2ecc71':'#e74c3c',color:'#fff',padding:'16px 28px',borderRadius:'40px',fontWeight:'700',fontSize:'16px',zIndex:9999,boxShadow:'0 4px 20px rgba(0,0,0,0.4)',maxWidth:'90%',textAlign:'center'},className:'fade-in'},toast):null;
+  const SyncBadge=()=>h('div',{style:{display:'flex',alignItems:'center',gap:'8px',fontSize:'12px',marginTop:'4px'}},syncing?h('span',{className:'spin'},'🔄'):config.scriptUrl?h('span',null,'✅'):h('span',null,'📴'),h('span',{style:{color:'#fff9'}},syncing?'Syncing...':config.scriptUrl?(lastSync||'Connected'):'Offline'));
+
+  // LOGIN
+  if(view==='login'){
+    return h('div',{style:{minHeight:'100vh',display:'flex',alignItems:'center',justifyContent:'center',padding:'20px'}},
+      h('div',{style:{width:'100%',maxWidth:'400px'}},
+        h('div',{style:{textAlign:'center',marginBottom:'40px'}},
+          h('div',{style:{fontSize:'80px',marginBottom:'16px'},className:'pulse'},'🚜'),
+          h('h1',{style:{color:'#ff6b35',margin:'0 0 8px',fontSize:'32px',fontWeight:'800'}},'POCLAIN TRACKER'),
+          h('p',{style:{color:'#4ecdc4',margin:0,fontSize:'18px',fontWeight:'600'}},config.siteName)
+        ),
+        !loginType?h('div',{style:card,className:'fade-in'},
+          h('p',{style:{textAlign:'center',color:'#888',marginBottom:'20px',fontSize:'16px'}},'👇 अपना Login चुनें'),
+          h('button',{onClick:()=>setLoginType('operator'),style:{...bigBtn,background:'linear-gradient(90deg,#4ecdc4,#2ecc71)',color:'#1a1a2e'}},'👷 OPERATOR'),
+          h('button',{onClick:()=>setLoginType('admin'),style:{...bigBtn,background:'linear-gradient(90deg,#ff6b35,#e74c3c)',color:'#fff',marginBottom:0}},'👨‍💼 ADMIN')
+        ):
+        loginType==='admin'?h('div',{style:card,className:'fade-in'},
+          h('div',{style:{display:'flex',alignItems:'center',marginBottom:'24px'}},
+            h('button',{onClick:()=>{setLoginType('');setLoginErr('')},style:{background:'#333',color:'#fff',fontSize:'24px',padding:'10px 16px',borderRadius:'12px',marginRight:'12px'}},'←'),
+            h('h2',{style:{color:'#ff6b35',margin:0,fontSize:'22px'}},'👨‍💼 Admin Login')
+          ),
+          loginErr&&h('div',{style:{background:'#e74c3c22',border:'2px solid #e74c3c',borderRadius:'12px',padding:'14px',marginBottom:'16px',color:'#e74c3c',textAlign:'center',fontSize:'16px'}},loginErr),
+          h('form',{onSubmit:adminLogin},
+            h('input',{type:'text',value:loginForm.phone,onChange:e=>setLoginForm({...loginForm,phone:e.target.value}),placeholder:'👤 Username',required:true,style:{...inp,marginBottom:'14px'},autoComplete:'off'}),
+            h('input',{type:'password',value:loginForm.password,onChange:e=>setLoginForm({...loginForm,password:e.target.value}),placeholder:'🔒 Password',required:true,style:{...inp,marginBottom:'20px'}}),
+            h('button',{type:'submit',style:{...bigBtn,background:'linear-gradient(90deg,#ff6b35,#e74c3c)',color:'#fff',marginBottom:0}},'LOGIN करें')
+          )
+        ):
+        h('div',{style:card,className:'fade-in'},
+          h('div',{style:{display:'flex',alignItems:'center',marginBottom:'24px'}},
+            h('button',{onClick:()=>{setLoginType('');setLoginErr('')},style:{background:'#333',color:'#fff',fontSize:'24px',padding:'10px 16px',borderRadius:'12px',marginRight:'12px'}},'←'),
+            h('h2',{style:{color:'#4ecdc4',margin:0,fontSize:'22px'}},'👷 Operator Login')
+          ),
+          loginErr&&h('div',{style:{background:'#e74c3c22',border:'2px solid #e74c3c',borderRadius:'12px',padding:'14px',marginBottom:'16px',color:'#e74c3c',textAlign:'center',fontSize:'16px'}},loginErr),
+          operators.length===0?h('div',{style:{textAlign:'center',padding:'30px',color:'#888'}},h('div',{style:{fontSize:'50px',marginBottom:'12px'}},'👥'),h('p',{style:{margin:0,fontSize:'18px'}},'कोई Operator नहीं है'),h('p',{style:{margin:'8px 0 0',fontSize:'14px'}},'Admin से बात करें')):
+          h('form',{onSubmit:opLogin},
+            h('input',{type:'tel',value:loginForm.phone,onChange:e=>setLoginForm({...loginForm,phone:e.target.value}),placeholder:'📱 Phone Number',required:true,style:{...inp,marginBottom:'14px'}}),
+            h('input',{type:'password',value:loginForm.password,onChange:e=>setLoginForm({...loginForm,password:e.target.value}),placeholder:'🔒 Password',required:true,style:{...inp,marginBottom:'20px'}}),
+            h('button',{type:'submit',style:{...bigBtn,background:'linear-gradient(90deg,#4ecdc4,#2ecc71)',color:'#1a1a2e',marginBottom:0}},'LOGIN करें')
+          )
+        ),
+        h(Toast)
+      )
+    );
+  }
+
+  // OPERATOR - STEP BY STEP
+  if(view==='operator'){
+    return h('div',{style:{minHeight:'100vh'}},
+      h('header',{style:{background:'linear-gradient(90deg,#4ecdc4,#2ecc71)',padding:'16px 20px',display:'flex',justifyContent:'space-between',alignItems:'center'}},
+        h('div',null,
+          h('h1',{style:{margin:0,fontSize:'18px',color:'#1a1a2e',fontWeight:'800'}},'🚜 '+config.siteName),
+          h('p',{style:{margin:0,fontSize:'13px',color:'#1a1a2e99'}},'👷 '+user?.name)
+        ),
+        h('button',{onClick:logout,style:{background:'#1a1a2e',color:'#4ecdc4',padding:'10px 16px',borderRadius:'10px',fontWeight:'700',fontSize:'14px'}},'Logout')
+      ),
+      h('main',{style:{padding:'20px',maxWidth:'500px',margin:'0 auto'}},
+        
+        // STEP 1: Choose Shift Type
+        step===1&&h('div',{style:card,className:'fade-in'},
+          h('div',{style:{textAlign:'center',marginBottom:'20px'}},
+            h('div',{style:{fontSize:'24px',color:'#4ecdc4',fontWeight:'800',marginBottom:'8px'}},'STEP 1'),
+            h('p',{style:{color:'#fff',fontSize:'20px',margin:0}},'क्या करना है? What to do?')
+          ),
+          
+          // Day Opening - only if no pending
+          h('button',{
+            onClick:()=>{if(canDayOpen){setSelShift('day-open');setStep(2)}else{showToast('❌ पहले Day/Night Closing करें!')}},
+            className:canDayOpen?'':'disabled-btn',
+            style:{...bigBtn,background:canDayOpen?'linear-gradient(90deg,#f7931e,#ff6b35)':'#333',color:canDayOpen?'#fff':'#666'}
+          },
+            '🌅 Day Opening (सुबह शुरू)',
+            !canDayOpen&&h('div',{style:{fontSize:'12px',fontWeight:'400',marginTop:'4px'}},'⚠️ पहले Closing करें')
+          ),
+          
+          // Day Closing - only if day pending exists
+          h('button',{
+            onClick:()=>{if(canDayClose){setSelShift('day-close');setStep(10)}else{showToast('❌ पहले Day Opening करें!')}},
+            className:canDayClose?'':'disabled-btn',
+            style:{...bigBtn,background:canDayClose?'linear-gradient(90deg,#e74c3c,#c0392b)':'#333',color:canDayClose?'#fff':'#666'}
+          },
+            '🌆 Day Closing (शाम बंद)',
+            !canDayClose&&h('div',{style:{fontSize:'12px',fontWeight:'400',marginTop:'4px'}},'⚠️ कोई Day Entry नहीं है')
+          ),
+          
+          // Night Opening - only if no pending at all
+          h('button',{
+            onClick:()=>{if(canNightOpen){setSelShift('night-open');setStep(2)}else{showToast('❌ पहले Day Closing करें!')}},
+            className:canNightOpen?'':'disabled-btn',
+            style:{...bigBtn,background:canNightOpen?'linear-gradient(90deg,#9b59b6,#8e44ad)':'#333',color:canNightOpen?'#fff':'#666'}
+          },
+            '🌙 Night Opening (रात शुरू)',
+            !canNightOpen&&h('div',{style:{fontSize:'12px',fontWeight:'400',marginTop:'4px'}},'⚠️ पहले Day Closing करें')
+          ),
+          
+          // Night Closing - only if night pending exists
+          h('button',{
+            onClick:()=>{if(canNightClose){setSelShift('night-close');setStep(10)}else{showToast('❌ पहले Night Opening करें!')}},
+            className:canNightClose?'':'disabled-btn',
+            style:{...bigBtn,background:canNightClose?'linear-gradient(90deg,#3498db,#2980b9)':'#333',color:canNightClose?'#fff':'#666',marginBottom:'0'}
+          },
+            '🌄 Night Closing (सुबह बंद)',
+            !canNightClose&&h('div',{style:{fontSize:'12px',fontWeight:'400',marginTop:'4px'}},'⚠️ कोई Night Entry नहीं है')
+          ),
+          
+          // Show current status
+          pending.length>0&&h('div',{style:{marginTop:'20px',padding:'16px',background:'#f7931e22',borderRadius:'12px'}},
+            h('p',{style:{color:'#f7931e',margin:'0 0 8px',fontSize:'14px',fontWeight:'700'}},'⏳ Pending Entries:'),
+            pending.map(p=>h('div',{key:p.id,style:{fontSize:'13px',color:'#fff',padding:'4px 0'}},
+              (p.shift==='day'?'☀️ Day':'🌙 Night')+' | 🚜 '+p.machine+' | Reading: '+p.reading
+            ))
+          )
+        ),
+
+        // STEP 2: Select Date (Opening)
+        step===2&&h('div',{style:card,className:'fade-in'},
+          h('div',{style:{textAlign:'center',marginBottom:'20px'}},
+            h('div',{style:{fontSize:'24px',color:'#4ecdc4',fontWeight:'800',marginBottom:'8px'}},'STEP 2'),
+            h('p',{style:{color:'#fff',fontSize:'20px',margin:0}},'📅 Date चुनें')
+          ),
+          h('input',{type:'date',value:selDate,onChange:e=>setSelDate(e.target.value),style:{...inp,marginBottom:'20px'}}),
+          h('div',{style:{display:'flex',gap:'12px'}},
+            h('button',{onClick:()=>setStep(1),style:{...bigBtn,flex:1,background:'#333',color:'#fff',marginBottom:0}},'← Back'),
+            h('button',{onClick:()=>setStep(3),style:{...bigBtn,flex:2,background:'linear-gradient(90deg,#4ecdc4,#2ecc71)',color:'#1a1a2e',marginBottom:0}},'Next →')
+          )
+        ),
+
+        // STEP 3: Select Machine (Opening)
+        step===3&&h('div',{style:card,className:'fade-in'},
+          h('div',{style:{textAlign:'center',marginBottom:'20px'}},
+            h('div',{style:{fontSize:'24px',color:'#4ecdc4',fontWeight:'800',marginBottom:'8px'}},'STEP 3'),
+            h('p',{style:{color:'#fff',fontSize:'20px',margin:0}},'🚜 Machine चुनें')
+          ),
+          machines.length===0?h('div',{style:{textAlign:'center',padding:'30px',color:'#888'}},h('p',{style:{fontSize:'18px'}},'कोई Machine नहीं है'),h('p',{style:{fontSize:'14px'}},'Admin से Machine जुड़वाएं')):
+          h('div',{style:{display:'grid',gridTemplateColumns:'repeat(2,1fr)',gap:'12px',marginBottom:'20px'}},
+            machines.map(m=>{
+              const shift=selShift.includes('day')?'day':'night';
+              const alreadyPending=pending.find(p=>p.machine===m.num&&p.shift===shift);
+              return h('button',{
+                key:m.id,
+                onClick:()=>alreadyPending?showToast('❌ इस Machine की Entry पहले से है!'):setSelMachine(m.num),
+                className:alreadyPending?'disabled-btn':'',
+                style:{padding:'24px 12px',border:selMachine===m.num?'4px solid #4ecdc4':alreadyPending?'3px solid #e74c3c':'3px solid #333',borderRadius:'16px',background:selMachine===m.num?'#4ecdc433':alreadyPending?'#e74c3c22':'#1a1a2e',color:selMachine===m.num?'#4ecdc4':alreadyPending?'#e74c3c':'#fff'}
+              },
+                h('div',{style:{fontSize:'36px'}},'🚜'),
+                h('div',{style:{fontSize:'18px',fontWeight:'800',marginTop:'8px'}},m.num),
+                alreadyPending&&h('div',{style:{fontSize:'10px',marginTop:'4px'}},'⚠️ Pending')
+              );
+            })
+          ),
+          h('div',{style:{display:'flex',gap:'12px'}},
+            h('button',{onClick:()=>setStep(2),style:{...bigBtn,flex:1,background:'#333',color:'#fff',marginBottom:0}},'← Back'),
+            h('button',{onClick:()=>selMachine?setStep(4):showToast('❌ Machine चुनें'),style:{...bigBtn,flex:2,background:selMachine?'linear-gradient(90deg,#4ecdc4,#2ecc71)':'#555',color:selMachine?'#1a1a2e':'#999',marginBottom:0}},'Next →')
+          )
+        ),
+
+        // STEP 4: Enter Opening Reading
+        step===4&&h('div',{style:card,className:'fade-in'},
+          h('div',{style:{textAlign:'center',marginBottom:'20px'}},
+            h('div',{style:{fontSize:'24px',color:'#4ecdc4',fontWeight:'800',marginBottom:'8px'}},'STEP 4'),
+            h('p',{style:{color:'#fff',fontSize:'20px',margin:0}},'📟 Hour Meter Reading डालें')
+          ),
+          h('div',{style:{background:'#0005',padding:'16px',borderRadius:'12px',marginBottom:'16px',textAlign:'center'}},
+            h('p',{style:{color:'#888',margin:'0 0 4px',fontSize:'14px'}},'Machine: '+selMachine+' | Date: '+selDate),
+            h('p',{style:{color:'#f7931e',margin:0,fontSize:'14px'}},selShift.includes('day')?'☀️ Day Shift':'🌙 Night Shift')
+          ),
+          h('input',{type:'number',step:'0.01',value:openReading,onChange:e=>setOpenReading(e.target.value),placeholder:'जैसे: 1234.50',style:{...inp,fontSize:'32px',fontWeight:'800',marginBottom:'20px'}}),
+          h('div',{style:{display:'flex',gap:'12px'}},
+            h('button',{onClick:()=>setStep(3),style:{...bigBtn,flex:1,background:'#333',color:'#fff',marginBottom:0}},'← Back'),
+            h('button',{onClick:submitOpen,style:{...bigBtn,flex:2,background:openReading?'linear-gradient(90deg,#2ecc71,#27ae60)':'#555',color:openReading?'#fff':'#999',marginBottom:0}},'✅ SAVE करें')
+          )
+        ),
+
+        // STEP 10: Select Pending Entry (Closing)
+        step===10&&h('div',{style:card,className:'fade-in'},
+          h('div',{style:{textAlign:'center',marginBottom:'20px'}},
+            h('div',{style:{fontSize:'24px',color:'#ff6b35',fontWeight:'800',marginBottom:'8px'}},'STEP 1'),
+            h('p',{style:{color:'#fff',fontSize:'20px',margin:0}},'📋 कौन सी Entry बंद करनी है?')
+          ),
+          (()=>{const rel=pending.filter(p=>selShift.includes('day')?p.shift==='day':p.shift==='night');return rel.length===0?h('div',{style:{textAlign:'center',padding:'30px',color:'#888'}},h('div',{style:{fontSize:'50px',marginBottom:'12px'}},'📭'),h('p',{style:{fontSize:'18px',margin:0}},'कोई Pending Entry नहीं है'),h('p',{style:{fontSize:'14px',marginTop:'8px'}},'पहले Opening Entry करें')):h('div',{style:{marginBottom:'20px'}},rel.map(p=>h('button',{key:p.id,onClick:()=>setSelPending(p.id.toString()),style:{width:'100%',padding:'20px',marginBottom:'12px',border:selPending===p.id.toString()?'4px solid #ff6b35':'3px solid #333',borderRadius:'16px',background:selPending===p.id.toString()?'#ff6b3533':'#1a1a2e',color:'#fff',textAlign:'left'}},h('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center'}},h('span',{style:{fontSize:'20px',fontWeight:'800'}},'🚜 '+p.machine),h('span',{style:{color:'#4ecdc4',fontSize:'24px',fontWeight:'800'}},p.reading)),h('div',{style:{fontSize:'14px',color:'#888',marginTop:'8px'}},'📅 '+p.date+' | 👷 '+p.opName))))})(),
+          h('div',{style:{display:'flex',gap:'12px'}},
+            h('button',{onClick:()=>{setStep(1);setSelPending('')},style:{...bigBtn,flex:1,background:'#333',color:'#fff',marginBottom:0}},'← Back'),
+            h('button',{onClick:()=>selPending?setStep(11):showToast('❌ Entry चुनें'),style:{...bigBtn,flex:2,background:selPending?'linear-gradient(90deg,#ff6b35,#e74c3c)':'#555',color:selPending?'#fff':'#999',marginBottom:0}},'Next →')
+          )
+        ),
+
+        // STEP 11: Enter Closing Reading
+        step===11&&h('div',{style:card,className:'fade-in'},
+          h('div',{style:{textAlign:'center',marginBottom:'20px'}},
+            h('div',{style:{fontSize:'24px',color:'#ff6b35',fontWeight:'800',marginBottom:'8px'}},'STEP 2'),
+            h('p',{style:{color:'#fff',fontSize:'20px',margin:0}},'📟 Closing Reading डालें')
+          ),
+          currentPending&&h('div',{style:{background:'#4ecdc422',border:'2px solid #4ecdc4',padding:'16px',borderRadius:'12px',marginBottom:'16px',textAlign:'center'}},
+            h('p',{style:{color:'#888',margin:'0 0 4px',fontSize:'12px'}},'Opening Reading (इससे कम नहीं हो सकती):'),
+            h('p',{style:{color:'#4ecdc4',margin:0,fontSize:'28px',fontWeight:'800'}},currentPending.reading)
+          ),
+          h('input',{type:'number',step:'0.01',value:closeReading,onChange:e=>setCloseReading(e.target.value),placeholder:'जैसे: 1242.50',style:{...inp,fontSize:'32px',fontWeight:'800',marginBottom:'8px',borderColor:closeReading&&!closeReadingValid?'#e74c3c':'#333'}}),
+          closeReading&&!closeReadingValid&&h('div',{style:{background:'#e74c3c22',border:'2px solid #e74c3c',borderRadius:'10px',padding:'12px',marginBottom:'12px',textAlign:'center'}},
+            h('p',{style:{color:'#e74c3c',margin:0,fontSize:'14px',fontWeight:'600'}},'❌ Closing Reading, Opening ('+currentPending?.reading+') से कम नहीं हो सकती!')
+          ),
+          closeReading&&closeReadingValid&&currentPending&&h('div',{style:{background:'#2ecc7122',borderRadius:'10px',padding:'12px',marginBottom:'12px',textAlign:'center'}},
+            h('p',{style:{color:'#2ecc71',margin:0,fontSize:'16px'}},'✅ Total Hours: '+(parseFloat(closeReading)-parseFloat(currentPending.reading)).toFixed(2))
+          ),
+          h('div',{style:{display:'flex',gap:'12px',marginTop:'12px'}},
+            h('button',{onClick:()=>setStep(10),style:{...bigBtn,flex:1,background:'#333',color:'#fff',marginBottom:0}},'← Back'),
+            h('button',{onClick:()=>(closeReading&&closeReadingValid)?setStep(12):showToast('❌ सही Reading डालें'),style:{...bigBtn,flex:2,background:(closeReading&&closeReadingValid)?'linear-gradient(90deg,#ff6b35,#e74c3c)':'#555',color:(closeReading&&closeReadingValid)?'#fff':'#999',marginBottom:0}},'Next →')
+          )
+        ),
+
+        // STEP 12: Enter Trips
+        step===12&&h('div',{style:card,className:'fade-in'},
+          h('div',{style:{textAlign:'center',marginBottom:'20px'}},
+            h('div',{style:{fontSize:'24px',color:'#ff6b35',fontWeight:'800',marginBottom:'8px'}},'STEP 3'),
+            h('p',{style:{color:'#fff',fontSize:'20px',margin:0}},'🚛 कितने Trip हुए? (Total Trips)')
+          ),
+          h('input',{type:'number',value:trips,onChange:e=>setTrips(e.target.value),placeholder:'जैसे: 45',style:{...inp,fontSize:'32px',fontWeight:'800',marginBottom:'20px'}}),
+          h('div',{style:{display:'flex',gap:'12px'}},
+            h('button',{onClick:()=>setStep(11),style:{...bigBtn,flex:1,background:'#333',color:'#fff',marginBottom:0}},'← Back'),
+            h('button',{onClick:()=>trips?setStep(13):showToast('❌ Trips डालें'),style:{...bigBtn,flex:2,background:trips?'linear-gradient(90deg,#ff6b35,#e74c3c)':'#555',color:trips?'#fff':'#999',marginBottom:0}},'Next →')
+          )
+        ),
+
+        // STEP 13: Enter Deductions
+        step===13&&h('div',{style:card,className:'fade-in'},
+          h('div',{style:{textAlign:'center',marginBottom:'20px'}},
+            h('div',{style:{fontSize:'24px',color:'#ff6b35',fontWeight:'800',marginBottom:'8px'}},'STEP 4'),
+            h('p',{style:{color:'#fff',fontSize:'20px',margin:0}},'⏱️ कटौती के घंटे (Deductions)')
+          ),
+          h('p',{style:{textAlign:'center',color:'#888',marginBottom:'16px',fontSize:'14px'}},'अगर कोई कटौती नहीं है तो खाली छोड़ें या 0 डालें'),
+          h('div',{style:{marginBottom:'16px'}},
+            h('label',{style:{display:'block',color:'#f39c12',marginBottom:'8px',fontSize:'16px',fontWeight:'600'}},'🛤️ Ramp Making (घंटे)'),
+            h('input',{type:'number',step:'0.01',value:ramp,onChange:e=>setRamp(e.target.value),placeholder:'0',style:{...inp,fontSize:'24px'}})
+          ),
+          h('div',{style:{marginBottom:'16px'}},
+            h('label',{style:{display:'block',color:'#9b59b6',marginBottom:'8px',fontSize:'16px',fontWeight:'600'}},'👤 Client Work (घंटे)'),
+            h('input',{type:'number',step:'0.01',value:client,onChange:e=>setClient(e.target.value),placeholder:'0',style:{...inp,fontSize:'24px'}})
+          ),
+          h('div',{style:{marginBottom:'16px'}},
+            h('label',{style:{display:'block',color:'#3498db',marginBottom:'8px',fontSize:'16px',fontWeight:'600'}},'🔧 Other Work (घंटे)'),
+            h('input',{type:'number',step:'0.01',value:other,onChange:e=>setOther(e.target.value),placeholder:'0',style:{...inp,fontSize:'24px'}})
+          ),
+          other&&parseFloat(other)>0&&h('div',{style:{marginBottom:'16px'}},
+            h('label',{style:{display:'block',color:'#888',marginBottom:'8px',fontSize:'14px'}},'📝 Other Work क्या था?'),
+            h('input',{type:'text',value:otherDesc,onChange:e=>setOtherDesc(e.target.value),placeholder:'लिखें...',style:{...inp,fontSize:'18px'}})
+          ),
+          h('div',{style:{display:'flex',gap:'12px'}},
+            h('button',{onClick:()=>setStep(12),style:{...bigBtn,flex:1,background:'#333',color:'#fff',marginBottom:0}},'← Back'),
+            h('button',{onClick:()=>setStep(14),style:{...bigBtn,flex:2,background:'linear-gradient(90deg,#ff6b35,#e74c3c)',color:'#fff',marginBottom:0}},'Next →')
+          )
+        ),
+
+        // STEP 14: Review & Submit
+        step===14&&h('div',{style:card,className:'fade-in'},
+          h('div',{style:{textAlign:'center',marginBottom:'20px'}},
+            h('div',{style:{fontSize:'24px',color:'#2ecc71',fontWeight:'800',marginBottom:'8px'}},'FINAL STEP'),
+            h('p',{style:{color:'#fff',fontSize:'20px',margin:0}},'✅ Check करें और Save करें')
+          ),
+          currentPending&&h('div',{style:{background:'#0005',padding:'20px',borderRadius:'16px',marginBottom:'20px'}},
+            h('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:'12px',marginBottom:'16px'}},
+              h('div',{style:{textAlign:'center'}},h('div',{style:{color:'#888',fontSize:'12px'}},'Machine'),h('div',{style:{color:'#fff',fontSize:'20px',fontWeight:'700'}},currentPending.machine)),
+              h('div',{style:{textAlign:'center'}},h('div',{style:{color:'#888',fontSize:'12px'}},'Date'),h('div',{style:{color:'#fff',fontSize:'20px',fontWeight:'700'}},currentPending.date)),
+              h('div',{style:{textAlign:'center'}},h('div',{style:{color:'#888',fontSize:'12px'}},'Opening'),h('div',{style:{color:'#4ecdc4',fontSize:'20px',fontWeight:'700'}},currentPending.reading)),
+              h('div',{style:{textAlign:'center'}},h('div',{style:{color:'#888',fontSize:'12px'}},'Closing'),h('div',{style:{color:'#ff6b35',fontSize:'20px',fontWeight:'700'}},closeReading)),
+              h('div',{style:{textAlign:'center'}},h('div',{style:{color:'#888',fontSize:'12px'}},'Trips'),h('div',{style:{color:'#fff',fontSize:'20px',fontWeight:'700'}},trips)),
+              h('div',{style:{textAlign:'center'}},h('div',{style:{color:'#888',fontSize:'12px'}},'Deductions'),h('div',{style:{color:'#e74c3c',fontSize:'20px',fontWeight:'700'}},((parseFloat(ramp)||0)+(parseFloat(client)||0)+(parseFloat(other)||0)).toFixed(2)))
+            )
+          ),
+          preview&&h('div',{style:{background:'#2ecc7133',border:'3px solid #2ecc71',borderRadius:'20px',padding:'24px',marginBottom:'20px',textAlign:'center'}},
+            h('div',{style:{color:'#888',fontSize:'14px',marginBottom:'4px'}},'⏱️ AVG LOADING TIME'),
+            h('div',{style:{color:'#2ecc71',fontSize:'56px',fontWeight:'800'}},preview.avg),
+            h('div',{style:{color:'#888',fontSize:'16px'}},'min / trip')
+          ),
+          h('div',{style:{display:'flex',gap:'12px'}},
+            h('button',{onClick:()=>setStep(13),style:{...bigBtn,flex:1,background:'#333',color:'#fff',marginBottom:0}},'← Back'),
+            h('button',{onClick:submitClose,style:{...bigBtn,flex:2,background:'linear-gradient(90deg,#2ecc71,#27ae60)',color:'#fff',marginBottom:0}},'✅ SAVE करें')
+          )
+        )
+      ),
+      h(Toast)
+    );
+  }
+
+  // ADMIN
+  const tabs=[{id:'dashboard',icon:'📊',label:'Report'},{id:'operators',icon:'👥',label:'Operators'},{id:'machines',icon:'🚜',label:'Machines'},{id:'settings',icon:'⚙️',label:'Settings'}];
+  return h('div',{style:{minHeight:'100vh'}},
+    h('header',{style:{background:'linear-gradient(90deg,#ff6b35,#e74c3c)',padding:'16px 20px',display:'flex',justifyContent:'space-between',alignItems:'center'}},
+      h('div',null,h('h1',{style:{margin:0,fontSize:'18px',color:'#fff',fontWeight:'800'}},'🚜 '+config.siteName),h(SyncBadge)),
+      h('div',{style:{display:'flex',gap:'8px'}},h('button',{onClick:syncAll,disabled:syncing,style:{background:'#1a1a2e',color:'#4ecdc4',padding:'10px 14px',borderRadius:'10px',fontWeight:'700'}},syncing?'🔄':'☁️'),h('button',{onClick:logout,style:{background:'#1a1a2e',color:'#ff6b35',padding:'10px 14px',borderRadius:'10px',fontWeight:'700'}},'Logout'))
+    ),
+    h('div',{style:{display:'flex',background:'#0004'}},tabs.map(t=>h('button',{key:t.id,onClick:()=>setAdminTab(t.id),style:{flex:1,padding:'14px 8px',borderBottom:adminTab===t.id?'4px solid #ff6b35':'4px solid transparent',background:'transparent',color:adminTab===t.id?'#ff6b35':'#666'}},h('div',{style:{fontSize:'24px'}},t.icon),h('div',{style:{fontSize:'10px',marginTop:'4px'}},t.label)))),
+    h('main',{style:{padding:'20px',maxWidth:'600px',margin:'0 auto'}},
+      adminTab==='dashboard'&&(stats?h('div',{className:'fade-in'},
+        h('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:'12px',marginBottom:'20px'}},
+          h('div',{style:{...card,textAlign:'center',padding:'20px'}},h('div',{style:{fontSize:'32px',fontWeight:'800',color:'#ff6b35'}},stats.tHrs.toFixed(1)),h('div',{style:{fontSize:'14px',color:'#888'}},'Total Hours')),
+          h('div',{style:{...card,textAlign:'center',padding:'20px'}},h('div',{style:{fontSize:'32px',fontWeight:'800',color:'#4ecdc4'}},stats.tTrips),h('div',{style:{fontSize:'14px',color:'#888'}},'Total Trips')),
+          h('div',{style:{...card,textAlign:'center',padding:'20px',background:'#ff6b3522',border:'2px solid #ff6b35'}},h('div',{style:{fontSize:'32px',fontWeight:'800',color:'#f7931e'}},stats.avg.toFixed(2)),h('div',{style:{fontSize:'14px',color:'#888'}},'Avg Min/Trip')),
+          h('div',{style:{...card,textAlign:'center',padding:'20px'}},h('div',{style:{fontSize:'32px',fontWeight:'800',color:'#2ecc71'}},stats.tLoad.toFixed(1)),h('div',{style:{fontSize:'14px',color:'#888'}},'Loading Hrs'))
+        ),
+        h('div',{style:card},h('h3',{style:{margin:'0 0 16px',fontSize:'16px',color:'#e74c3c'}},'⏱️ Deductions'),h('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:'10px'}},
+          h('div',{style:{background:'#0003',padding:'16px',borderRadius:'12px',textAlign:'center'}},h('div',{style:{fontSize:'24px',fontWeight:'800',color:'#9b59b6'}},stats.tClient.toFixed(1)),h('div',{style:{fontSize:'12px',color:'#888'}},'👤 Client')),
+          h('div',{style:{background:'#0003',padding:'16px',borderRadius:'12px',textAlign:'center'}},h('div',{style:{fontSize:'24px',fontWeight:'800',color:'#f39c12'}},stats.tRamp.toFixed(1)),h('div',{style:{fontSize:'12px',color:'#888'}},'🛤️ Ramp')),
+          h('div',{style:{background:'#0003',padding:'16px',borderRadius:'12px',textAlign:'center'}},h('div',{style:{fontSize:'24px',fontWeight:'800',color:'#3498db'}},stats.tOther.toFixed(1)),h('div',{style:{fontSize:'12px',color:'#888'}},'🔧 Other'))
+        )),
+        h('div',{style:card},h('h3',{style:{margin:'0 0 16px',fontSize:'16px',color:'#ff6b35'}},'🚜 Machine Report'),Object.entries(stats.byMach).map(([m,d])=>h('div',{key:m,style:{padding:'14px',background:'#0003',borderRadius:'12px',marginBottom:'10px'}},h('div',{style:{display:'flex',justifyContent:'space-between'}},h('span',{style:{fontWeight:'800',fontSize:'16px'}},m),h('span',{style:{color:'#f7931e',fontWeight:'800',fontSize:'18px'}},(d.trips>0?((d.load*60)/d.trips).toFixed(1):0)+' min')),h('div',{style:{display:'flex',justifyContent:'space-between',fontSize:'13px',color:'#888',marginTop:'8px'}},h('span',null,d.hrs.toFixed(1)+'h | '+d.trips+' trips'),h('span',{style:{color:'#9b59b6'}},'Client: '+d.client.toFixed(1)+'h'))))),
+        h('div',{style:card},h('h3',{style:{margin:'0 0 16px',fontSize:'16px',color:'#ff6b35'}},'📅 Daily Report'),Object.entries(stats.byDate).sort((a,b)=>b[0].localeCompare(a[0])).slice(0,7).map(([date,d])=>h('div',{key:date,style:{padding:'12px',background:'#0003',borderRadius:'10px',marginBottom:'8px'}},h('div',{style:{display:'flex',justifyContent:'space-between',fontSize:'14px'}},h('span',{style:{fontWeight:'700'}},date),h('span',{style:{color:'#f7931e',fontWeight:'800'}},(d.trips>0?((d.load*60)/d.trips).toFixed(1):0)+' min')),h('div',{style:{display:'flex',justifyContent:'space-between',fontSize:'12px',color:'#888',marginTop:'6px'}},h('span',null,d.hrs.toFixed(1)+'h | '+d.trips+'t'),h('span',null,'C:'+d.client.toFixed(1)+' R:'+d.ramp.toFixed(1)))))),
+        h('div',{style:card},h('h3',{style:{margin:'0 0 16px',fontSize:'16px',color:'#ff6b35'}},'📝 All Entries ('+entries.length+')'),entries.slice().reverse().slice(0,15).map(e=>h('div',{key:e.id,style:{padding:'12px',background:'#0003',borderRadius:'10px',marginBottom:'8px'}},h('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center'}},h('span',{style:{fontSize:'14px'}},(e.shift==='day'?'☀️':'🌙')+' '+e.machine+' | '+e.date),h('button',{onClick:()=>delEntry(e.id),style:{background:'#e74c3c',color:'#fff',padding:'6px 10px',borderRadius:'6px',fontSize:'12px'}},'🗑️')),h('div',{style:{display:'flex',justifyContent:'space-between',fontSize:'12px',color:'#888',marginTop:'6px'}},h('span',null,e.opName),h('span',null,e.metrics?.total+'h | '+e.trips+'t | ',h('span',{style:{color:'#f7931e'}},e.metrics?.avg+'m')))))),
+        pending.length>0&&h('div',{style:card},h('h3',{style:{margin:'0 0 16px',fontSize:'16px',color:'#f7931e'}},'⏳ Pending ('+pending.length+')'),pending.map(p=>h('div',{key:p.id,style:{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'12px',background:'#0003',borderRadius:'10px',marginBottom:'8px'}},h('span',{style:{fontSize:'14px'}},(p.shift==='day'?'☀️':'🌙')+' '+p.machine+' | '+p.date),h('div',{style:{display:'flex',alignItems:'center',gap:'10px'}},h('span',{style:{color:'#4ecdc4',fontWeight:'700'}},p.reading),h('button',{onClick:()=>delPending(p.id),style:{background:'#e74c3c',color:'#fff',padding:'6px 8px',borderRadius:'6px',fontSize:'11px'}},'🗑️')))))
+      ):h('div',{style:{...card,textAlign:'center',padding:'50px'},className:'fade-in'},h('div',{style:{fontSize:'60px',marginBottom:'16px'}},'📊'),h('p',{style:{color:'#888',margin:0,fontSize:'18px'}},'कोई Data नहीं है'))),
+
+      adminTab==='operators'&&h('div',{className:'fade-in'},
+        h('form',{onSubmit:addOperator,style:card},
+          h('h3',{style:{margin:'0 0 16px',fontSize:'18px',color:'#4ecdc4'}},'➕ नया Operator जोड़ें'),
+          h('input',{type:'text',value:newOp.name,onChange:e=>setNewOp({...newOp,name:e.target.value}),placeholder:'👤 Name (नाम)',required:true,style:{...inp,marginBottom:'12px'}}),
+          h('input',{type:'tel',value:newOp.phone,onChange:e=>setNewOp({...newOp,phone:e.target.value}),placeholder:'📱 Phone Number',required:true,style:{...inp,marginBottom:'12px'}}),
+          h('input',{type:'text',value:newOp.pass,onChange:e=>setNewOp({...newOp,pass:e.target.value}),placeholder:'🔒 Password',required:true,style:{...inp,marginBottom:'16px'}}),
+          h('button',{type:'submit',style:{...bigBtn,background:'linear-gradient(90deg,#4ecdc4,#2ecc71)',color:'#1a1a2e',marginBottom:0}},'➕ ADD करें')
+        ),
+        h('div',{style:card},
+          h('h3',{style:{margin:'0 0 16px',fontSize:'18px',color:'#ff6b35'}},'👥 Operators ('+operators.length+')'),
+          operators.length===0?h('p',{style:{color:'#888',textAlign:'center',padding:'20px'}},'कोई Operator नहीं है'):
+          operators.map(o=>h('div',{key:o.id,style:{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'16px',background:'#0003',borderRadius:'12px',marginBottom:'10px'}},
+            h('div',null,h('div',{style:{fontWeight:'700',fontSize:'16px'}},o.name),h('div',{style:{fontSize:'13px',color:'#888',marginTop:'4px'}},'📱 '+o.phone+' | 🔒 '+o.pass)),
+            h('button',{onClick:()=>delOperator(o.id),style:{background:'#e74c3c',color:'#fff',padding:'10px 14px',borderRadius:'8px',fontSize:'14px'}},'🗑️')
+          ))
+        )
+      ),
+
+      adminTab==='machines'&&h('div',{className:'fade-in'},
+        h('form',{onSubmit:addMachine,style:card},
+          h('h3',{style:{margin:'0 0 16px',fontSize:'18px',color:'#4ecdc4'}},'➕ नया Machine जोड़ें'),
+          h('input',{type:'text',value:newMach.num,onChange:e=>setNewMach({...newMach,num:e.target.value}),placeholder:'🚜 Machine Number (जैसे: PCL-01)',required:true,style:{...inp,marginBottom:'12px'}}),
+          h('input',{type:'text',value:newMach.model,onChange:e=>setNewMach({...newMach,model:e.target.value}),placeholder:'📋 Model (optional)',style:{...inp,marginBottom:'16px'}}),
+          h('button',{type:'submit',style:{...bigBtn,background:'linear-gradient(90deg,#4ecdc4,#2ecc71)',color:'#1a1a2e',marginBottom:0}},'➕ ADD करें')
+        ),
+        h('div',{style:card},
+          h('h3',{style:{margin:'0 0 16px',fontSize:'18px',color:'#ff6b35'}},'🚜 Machines ('+machines.length+')'),
+          machines.length===0?h('p',{style:{color:'#888',textAlign:'center',padding:'20px'}},'कोई Machine नहीं है'):
+          machines.map(m=>h('div',{key:m.id,style:{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'16px',background:'#0003',borderRadius:'12px',marginBottom:'10px'}},
+            h('div',null,h('div',{style:{fontWeight:'800',fontSize:'18px'}},'🚜 '+m.num),m.model&&h('div',{style:{fontSize:'13px',color:'#888',marginTop:'4px'}},m.model)),
+            h('button',{onClick:()=>delMachine(m.id),style:{background:'#e74c3c',color:'#fff',padding:'10px 14px',borderRadius:'8px',fontSize:'14px'}},'🗑️')
+          ))
+        )
+      ),
+
+      adminTab==='settings'&&h('div',{className:'fade-in'},
+        h('form',{onSubmit:saveScript,style:{...card,background:'#4ecdc422',border:'2px solid #4ecdc4'}},
+          h('h3',{style:{margin:'0 0 10px',fontSize:'18px',color:'#4ecdc4'}},'📊 Google Sheet Link'),
+          h('p',{style:{fontSize:'13px',color:'#888',margin:'0 0 14px'}},'Google Apps Script URL यहाँ paste करें'),
+          h('input',{type:'url',value:scriptUrl,onChange:e=>setScriptUrl(e.target.value),placeholder:'https://script.google.com/macros/s/.../exec',style:{...inp,fontSize:'14px',marginBottom:'14px'}}),
+          h('button',{type:'submit',style:{...bigBtn,background:'linear-gradient(90deg,#4ecdc4,#2ecc71)',color:'#1a1a2e',marginBottom:0}},'💾 SAVE URL'),
+          config.scriptUrl&&h('div',{style:{marginTop:'14px',padding:'12px',background:'#0003',borderRadius:'10px',fontSize:'12px',color:'#4ecdc4',wordBreak:'break-all'}},'✅ Connected: '+config.scriptUrl.substring(0,35)+'...')
+        ),
+        h('form',{onSubmit:updateSite,style:card},
+          h('h3',{style:{margin:'0 0 16px',fontSize:'18px',color:'#ff6b35'}},'🏗️ Site Name'),
+          h('input',{type:'text',value:siteName,onChange:e=>setSiteName(e.target.value),placeholder:'Site का नाम',required:true,style:{...inp,marginBottom:'16px'}}),
+          h('button',{type:'submit',style:{...bigBtn,background:'linear-gradient(90deg,#ff6b35,#e74c3c)',color:'#fff',marginBottom:0}},'💾 UPDATE')
+        ),
+        h('div',{style:card},
+          h('h3',{style:{margin:'0 0 16px',fontSize:'18px',color:'#ff6b35'}},'📊 Site Stats'),
+          h('div',{style:{background:'#0003',padding:'16px',borderRadius:'12px'}},
+            h('div',{style:{display:'flex',justifyContent:'space-between',padding:'10px 0',borderBottom:'1px solid #333'}},h('span',{style:{color:'#888',fontSize:'16px'}},'Total Entries'),h('span',{style:{fontSize:'18px',fontWeight:'700'}},entries.length)),
+            h('div',{style:{display:'flex',justifyContent:'space-between',padding:'10px 0',borderBottom:'1px solid #333'}},h('span',{style:{color:'#888',fontSize:'16px'}},'Pending'),h('span',{style:{fontSize:'18px',fontWeight:'700',color:'#f7931e'}},pending.length)),
+            h('div',{style:{display:'flex',justifyContent:'space-between',padding:'10px 0',borderBottom:'1px solid #333'}},h('span',{style:{color:'#888',fontSize:'16px'}},'Operators'),h('span',{style:{fontSize:'18px',fontWeight:'700'}},operators.length)),
+            h('div',{style:{display:'flex',justifyContent:'space-between',padding:'10px 0'}},h('span',{style:{color:'#888',fontSize:'16px'}},'Machines'),h('span',{style:{fontSize:'18px',fontWeight:'700'}},machines.length))
+          )
+        ),
+        h('button',{onClick:syncAll,disabled:syncing||!config.scriptUrl,style:{...bigBtn,background:config.scriptUrl?'linear-gradient(90deg,#9b59b6,#3498db)':'#333',color:config.scriptUrl?'#fff':'#666'}},syncing?'🔄 Syncing...':'☁️ SYNC ALL DATA TO SHEET')
+      )
+    ),
+    h(Toast)
+  );
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(h(App));
+  </script>
+</body>
+</html>
